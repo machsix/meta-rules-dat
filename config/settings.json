@@ -1,0 +1,5 @@
+{
+  "blacklist": [],
+  "change_limit": 0.10,
+  "watch": ["baidu.com", "qq.com", "taobao.com", "bilibili.com", "google.com", "wikipedia.org"]
+}

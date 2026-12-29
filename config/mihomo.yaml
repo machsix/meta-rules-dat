@@ -1,0 +1,18 @@
+rule-providers:
+  geosite-cn:
+    type: http
+    behavior: domain
+    format: text
+    interval: 86400
+    path: ./ruleset/geosite-cn.list
+    url: https://raw.githubusercontent.com/OWNER/REPO/meta/geo/geosite/cn.list
+  geoip-cn:
+    type: http
+    behavior: ipcidr
+    format: text
+    interval: 86400
+    path: ./ruleset/geoip-cn.list
+    url: https://raw.githubusercontent.com/OWNER/REPO/meta/geo/geoip/cn.list
+rules:
+  - RULE-SET,geosite-cn,DIRECT
+  - RULE-SET,geoip-cn,DIRECT
