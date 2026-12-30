@@ -1,5 +1,7 @@
 name: Update
 on:
+  push:
+    branches: [master]
   schedule:
     - cron: '17 0 * * 1'
   workflow_dispatch:

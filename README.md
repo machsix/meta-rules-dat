@@ -1,6 +1,6 @@
 # Mihomo、sing-box 与 Loon 规则库
 
-从 [MetaCubeX/meta-rules-dat 的 meta 分支](https://github.com/MetaCubeX/meta-rules-dat/tree/meta) 固定一次提交，生成三套订阅。默认每周一北京时间 08:17（UTC 00:17）运行，GitHub 可能延迟调度。完整 CN 始终来自 geo，geo-lite、classical 和 ASN 独立处理。源码和工作流放在默认分支 master。
+从 [MetaCubeX/meta-rules-dat 的 meta 分支](https://github.com/MetaCubeX/meta-rules-dat/tree/meta) 固定一次提交，生成三套订阅。每次推送到默认分支 master 都会触发 Update，同时保留手动触发和每周一北京时间 08:17（UTC 00:17）的定时运行。GitHub 可能延迟调度。完整 CN 始终来自 geo，geo-lite、classical 和 ASN 独立处理。
 
 ## 订阅
 
@@ -38,6 +38,104 @@ rule-providers:
 
 见 [Mihomo 路由](config/mihomo.yaml)、[Loon](config/loon.conf) 和 [sing-box](config/sing-box.json)。sing 分支同路径提供 version 2 的 JSON 和二进制 SRS，例如 `https://raw.githubusercontent.com/OWNER/REPO/sing/geo/geosite/cn.srs`。JSON 使用 source，SRS 使用 binary。分类名保留原样，构造 URL 时对路径使用 Python `urllib.parse.quote(path, safe="/")`，例如 `google%40cn.list`、`geolocation-%21cn.list`。
 
+## 自定义规则（custom）
+
+**手写规则推荐使用 Mihomo 的 `classical` 纯文本格式**，与 [01-example.list](custom/01-example.list) 一样，每行写一条 `类型,匹配值`。例如，下面是 [98-tracker-direct.list](custom/98-tracker-direct.list) 的写法。
+
+```text
+DOMAIN,springsunday.net
+DOMAIN,open.cd
+```
+
+`DOMAIN,open.cd` 只匹配 `open.cd`。如果还要匹配 `tracker.open.cd` 等任意层级的子域名，用 `DOMAIN-SUFFIX,open.cd`。如果只想匹配某个 Tracker 主机，直接写该主机的完整域名，去掉协议、端口、路径和查询参数。
+
+### 文件要求
+
+- 在 `master` 的 `custom/` 下新建 UTF-8 无 BOM 的 `.list` 文件，建议使用 LF 换行并在末尾保留换行。支持 CRLF。不要放入 `.txt`、YAML、JSON、MRS、临时文件或符号链接，否则同步会失败。
+- 文件名建议用小写英文、数字和连字符，例如 `99-tracker-proxy.list`。支持子目录。避免仅大小写不同的文件名，也不要占用其他列表派生的 `-no-resolve.list` 路径。
+- 每行一条规则。可用空行分组，整行注释以 `#` 或 `//` 开头。不要使用行尾注释、YAML 的 `payload:` 或列表前缀 `- `。至少保留一条有效规则。
+- 文件只写匹配条件。不要附加 `DIRECT`、`PROXY`、`REJECT`、`FINAL` 或 `no-resolve`。文件名中的 `98`、`99`、`direct` 和 `proxy` 仅供整理，策略和匹配顺序由客户端配置。
+
+### 一个文件选一种格式
+
+转换器跳过空行和整行注释，按**第一条有效行**依次判断。Mihomo 订阅时统一用 `format: text`，并按下表设置 `behavior`。
+
+| 首条有效行 | behavior | 每行的写法 |
+| --- | --- | --- |
+| 含英文逗号 `,` | `classical` | 带类型，如 `DOMAIN,tracker.example.org` |
+| 不含逗号但含 `/` | `ipcidr` | 裸网段，如 `192.0.2.0/24` |
+| 其他情况 | `domain` | 裸域名或域名模式，如 `+.example.org` |
+
+**1. classical，手写规则推荐**
+
+以下五种条件可以写在同一个文件内。使用英文逗号，逗号两边不要留空格。不要在文件中夹入裸域名或裸网段。
+
+```text
+# 精确域名
+DOMAIN,tracker.example.org
+# 根域名和所有子域名
+DOMAIN-SUFFIX,example.net
+# 域名中任意位置包含指定字符串
+DOMAIN-KEYWORD,tracker
+# IPv4 和 IPv6 网段
+IP-CIDR,192.0.2.0/24
+IP-CIDR6,2001:db8::/32
+```
+
+`DOMAIN-KEYWORD,tracker` 也会命中 `notracker.example.org`，范围比精确域名大。关键词只支持英文字母、数字、点、下划线和连字符。当前不支持 `DOMAIN-REGEX`、`DOMAIN-WILDCARD`、逻辑规则和带额外参数的条件。
+
+**2. domain，纯域名列表**
+
+| 写法 | 匹配范围 | Loon 输出 |
+| --- | --- | --- |
+| `example.org` | 仅根域名 | `DOMAIN,example.org` |
+| `+.example.org` | 根域名和任意层级子域名，不匹配 `notexample.org` | `DOMAIN-SUFFIX,example.org` |
+| `.example.org` | 仅子域名，排除根域名 | `DOMAIN-WILDCARD,*.example.org`，需 build 1008+ |
+
+不要写 `*.example.org`，Mihomo domain provider 的星号只匹配一层，无法直接等价转换。国际化域名使用 ASCII Punycode，去掉末尾的点。单标签后缀也有效，注意其匹配范围。
+
+**3. ipcidr，纯 IP 列表**
+
+```text
+192.0.2.0/24
+198.51.100.7/32
+2001:db8::/32
+2001:db8:1::7/128
+```
+
+必须带数字前缀长度。单个 IPv4 地址写 `/32`，单个 IPv6 地址写 `/128`。例如 `192.0.2.7/24` 含非零主机位，会被拒绝。要匹配整个网段写 `192.0.2.0/24`，只匹配该地址写 `192.0.2.7/32`。
+
+### 发布路径和客户端策略
+
+以 [99-tracker-proxy.list](custom/99-tracker-proxy.list) 为例，成功发布后可使用下列文件。只需维护 `master` 上的源文件。
+
+| 分支 | 文件 | 客户端设置 |
+| --- | --- | --- |
+| `meta` | `custom/99-tracker-proxy.list` | Mihomo 原始文本，`behavior: classical`，`format: text` |
+| `sing` | `custom/99-tracker-proxy.json` 或 `custom/99-tracker-proxy.srs` | sing-box 分别用 `source` 或 `binary`，二选一 |
+| `loon` | `custom/99-tracker-proxy.list` | Loon 远程规则，在订阅处指定策略 |
+
+纯 IP 文件（包括全是 IP 条件的 classical 文件）还会生成 Loon 的 `文件名-no-resolve.list`。域名和 IP 混合的 classical 文件只有默认版。想单独控制 DNS 解析时，请将 IP 条件拆成独立文件。
+
+例如在 Loon 中将两个 Tracker 列表分配给不同策略，按实际配置替换 `PROXY`。有重叠时，将更具体的例外放在前面。
+
+```ini
+[Remote Rule]
+https://raw.githubusercontent.com/machsix/meta-rules-dat/loon/custom/98-tracker-direct.list,policy=DIRECT,tag=Tracker-Direct,enabled=true
+https://raw.githubusercontent.com/machsix/meta-rules-dat/loon/custom/99-tracker-proxy.list,policy=PROXY,tag=Tracker-Proxy,enabled=true
+```
+
+### 提交前检查
+
+按[本地构建](#本地构建)准备好工具后，在仓库根目录用小型测试数据和当前全部 `custom/` 文件试跑，无需下载完整上游。
+
+```bash
+python scripts/sync.py --source-dir tests/fixtures --output-dir .cache/custom-check
+python scripts/validate.py --source-dir tests/fixtures --output-dir .cache/custom-check
+```
+
+检查 `.cache/custom-check/manifest.json` 中对应分类（如 `custom/98-tracker-direct`）的 `status` 是否为 `verified`，并查看 `meta/custom/`、`sing/custom/` 和 `loon/custom/` 下的产物。**命令成功也要检查 `unsupported.json`**。测试数据自带一个不支持的分类，重点查找 `custom/` 开头的记录。若某一行不支持，报告会列出首个问题的行号、内容和原因，整个文件都不会生成部分 sing-box 或 Loon 订阅。已有订阅消失时会触发发布审核。
+
 ## 同步与转换边界
 
 ### 增量更新
@@ -52,7 +150,7 @@ rule-providers:
 
 ### 规则格式
 
-- [settings.json](config/settings.json) 的 blacklist 填上游相对路径，按完整文件或目录前缀匹配，如 `["geo-lite", "asn/AS1.list", "asn/AS1.mrs"]`。只排除 .list 时剩余 MRS 仍可生成文本，排除整个分类需列全扩展名。不要排除完整 CN。自定义文件放在 custom 下，使用 UTF-8 的 Mihomo .list，按首条有效行识别 classical、CIDR 或 domain，每个文件只用一种格式。此目录由本地独占，同名上游 custom 不会覆盖本地。示例使用保留域名，可自行替换。
+- [settings.json](config/settings.json) 的 blacklist 填上游相对路径，按完整文件或目录前缀匹配，如 `["geo-lite", "asn/AS1.list", "asn/AS1.mrs"]`。只排除 .list 时剩余 MRS 仍可生成文本，排除整个分类需列全扩展名。不要排除完整 CN。`custom/` 由本地独占，不受上游黑名单影响。
 - meta 仅发布原始 .list 规则，保留其字节、注释、大小写及行尾。MRS 只用于校验或缺少文本时解码，YAML 仅记录哈希。不存在从 sing 分支回填或用第三方数据补齐的流程。临时目录中先验证 SHA256 旁文件和镜像，生成后检查所有输出。ASN 按实际 CIDR 转换。
 - [Mihomo provider](https://wiki.metacubex.one/en/config/rule-providers/content/) 的裸域名精确匹配，`+.example.org` 包含根及任意深度子域，`.example.org` 只包含子域，最后一种使用 Loon build 1008+ 的 `DOMAIN-WILDCARD,*.example.org`。单标签后缀有效。[单层星号](https://wiki.metacubex.one/en/handbook/syntax/) 不能换成跨点号的 glob。[路由通配符](https://wiki.metacubex.one/en/config/rules/) 单独看待。
 - 支持 classical 的 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD 及无附加参数的 IP-CIDR、IP-CIDR6。拒绝复杂通配、正则、逻辑表达式、无法解释的参数、Unicode 原文域名和尾点，保留 ASCII Punycode。严格解析网络前缀，禁止主机位越界。非 CN 分类遇到无法转换的条目会记录首个阻断项，整个分类的衍生订阅都不发布。空文件也会记录，不能导入为空订阅。CN 指两个完整的非 classical 路径，任一校验失败会中止。
